@@ -30,9 +30,3 @@
 @media (max-width: 800px) {
   #ta-panel { width: min(390px, 100%); }
 }
-@media (max-width: 475px) {
-  #quotes .qt-top .actions { width: 100%; }
-  #quotes .qt-top .btn { padding-inline: 6px; font-size: 12px; }
-  #quotes .qt-top .btn .ico { display: none; }
-  #quotes .qt-top .icon-btn { width: 30px; }
-}

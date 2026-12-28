@@ -16,16 +16,23 @@ test("initial ticker selects the session", () => {
 
 test("UTC intervals reset at the boundary, including the Monday open", () => {
   const edge = Date.parse("2026-12-28T00:00Z");
-  const {closes} = schedule(edge - 1, "utc");
-  assert.equal(Object.keys(closes).length, 10);
+  const {MN1, ...closes} = schedule(edge - 1, "utc").closes;
+  assert.equal(iso(MN1), "2027-01-01T00:00");
   for (const end of Object.values(closes)) assert.equal(end, edge);
   const next = schedule(edge, "utc").closes;
   assert.deepEqual(Object.values(next).map(t => (t - edge) / 60000),
-    [1,3,5,15,30,60,120,240,1440,10080]);
+    [1,3,5,15,30,60,120,240,1440,10080,5760]);
   assert.equal(remaining(1), "00:01");
   assert.equal(remaining(60000), "01:00");
   assert.equal(remaining(3600000), "01:00:00");
   assert.equal(remaining(next.W1 - edge), "7д 00:00:00");
+});
+
+test("calendar months and the last New York trading day", () => {
+  assert.equal(iso(at("2028-02-01T00:00", "utc").closes.MN1), "2028-03-01T00:00");
+  assert.equal(iso(at("2026-02-27T09:00").closes.MN1), "2026-02-27T22:00");
+  assert.equal(iso(at("2026-03-01T23:00").closes.MN1), "2026-03-31T21:00");
+  assert.equal(iso(at("2026-03-31T21:05").closes.MN1), "2026-04-30T21:00");
 });
 
 test("New York session shifts intraday, daily and weekly candles with DST", () => {

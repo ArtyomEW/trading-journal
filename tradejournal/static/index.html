@@ -99,35 +99,42 @@
     </header>
     <main id="app" class="container"></main>
     <!-- Виджеты остаются на месте при переходе в заметки и обратно. -->
-    <section id="quotes" aria-label="Котировки" hidden>
+    <section id="quotes" aria-label="Котировки" data-theme="light" hidden>
       <div class="qt-top">
-        <h1>Котировки</h1>
-        <div class="actions">
-          <a class="btn btn-sm" href="#/backtest" title="Бэктестинг на исторических свечах"><svg class="ico"><use href="#i-backtest"/></svg>Бэктест</a>
-          <button class="btn btn-sm" id="qt-ai" aria-expanded="false" aria-controls="ta-panel"><svg class="ico"><use href="#i-forecast"/></svg>ИИ-анализ</button>
-          <button class="btn btn-sm" id="qt-split" aria-pressed="false" title="Графики независимы. Тикер и интервал можно менять в каждом окне отдельно."><svg class="ico"><use href="#i-split"/></svg>Два графика</button>
-          <button class="btn btn-sm" id="qt-review" aria-expanded="false" aria-controls="qt-pad"><svg class="ico"><use href="#i-notes"/></svg>Разбор</button>
-          <button class="icon-btn" id="qt-config" title="Список котировок и настройки запуска" aria-label="Настроить графики"><svg class="ico"><use href="#i-settings"/></svg></button>
-          <button class="icon-btn" id="qt-full" title="На весь экран" aria-label="На весь экран"><svg class="ico"><use href="#i-expand"/></svg></button>
+        <button id="qt-symbol" class="qt-tool" title="Выбрать инструмент" aria-label="Выбрать инструмент" aria-controls="qt-picker" aria-expanded="false">
+          <svg class="ico"><use href="#i-search"/></svg><b></b>
+        </button>
+        <div id="qt-picker" class="qt-popup" hidden>
+          <input type="search" autocomplete="off" spellcheck="false" aria-label="Тикер" placeholder="Найти инструмент или ввести тикер">
+          <div id="qt-results"></div>
         </div>
-      </div>
-      <div class="qt-clock" aria-label="Таймеры свечей" role="group">
-        <div class="qt-clock-head">
-          <button type="button" id="qt-clock-toggle" aria-controls="qt-times" aria-expanded="true">
-            <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            До закрытия
-            <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <select id="qt-session" aria-label="Расписание для таймеров свечей">
-            <option value="fx">Форекс · NY</option>
-            <option value="metal">XAU / XAG · NY</option>
-            <option value="us30">US30 · NY</option>
-            <option value="utc">24/7 · UTC</option>
-          </select>
-        </div>
-        <div id="qt-times">
-          <div id="qt-timers" role="timer" aria-label="До закрытия свечей"></div>
+        <div id="qt-intervals" role="group" aria-label="Таймфрейм основного графика"></div>
+        <button id="qt-clock-toggle" class="qt-tool" aria-controls="qt-times" aria-expanded="false" aria-label="Все таймеры свечей">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span role="timer"></span>
+          <svg class="ico qt-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="qt-times" class="qt-popup" hidden>
+          <div class="qt-clock-head">
+            <b>До закрытия</b>
+            <select id="qt-session" aria-label="Расписание для таймеров свечей">
+              <option value="fx">Форекс · NY</option>
+              <option value="metal">XAU / XAG · NY</option>
+              <option value="us30">US30 · NY</option>
+              <option value="utc">24/7 · UTC</option>
+            </select>
+          </div>
+          <div id="qt-timers"></div>
           <div id="qt-break" hidden></div>
+          <div class="qt-copy" id="qt-zone"></div>
+        </div>
+        <div class="qt-actions">
+          <button class="qt-tool" id="qt-native" aria-pressed="false" aria-label="Полный график TradingView" title="Полный график TradingView с индикаторами"><svg class="ico"><use href="#i-quotes"/></svg><span>TradingView</span></button>
+          <button class="qt-tool" id="qt-split" aria-pressed="false" aria-label="Два графика" title="Два графика"><svg class="ico"><use href="#i-split"/></svg></button>
+          <a class="qt-tool" href="#/backtest" title="Бэктестинг" aria-label="Бэктестинг"><svg class="ico"><use href="#i-backtest"/></svg><span>Бэктест</span></a>
+          <button class="qt-tool" id="qt-ai" aria-label="ИИ-анализ" title="ИИ-анализ" aria-expanded="false" aria-controls="ta-panel"><svg class="ico"><use href="#i-forecast"/></svg><span>ИИ-анализ</span></button>
+          <button class="qt-tool" id="qt-theme" aria-label="Тема графика" title="Сменить тему графика"><svg class="ico"><use href="#i-moon"/></svg></button>
+          <button class="qt-tool" id="qt-full" title="На весь экран" aria-label="На весь экран"><svg class="ico"><use href="#i-expand"/></svg></button>
         </div>
       </div>
       <div id="qt-offline" role="status" hidden>Нет подключения к интернету. Котировки могут устареть. После подключения обнови график.</div>
@@ -136,12 +143,19 @@
           <div class="qt-slot" id="qt-main"></div>
           <div class="qt-slot" id="qt-second" hidden></div>
         </div>
+        <aside id="qt-watch" aria-label="Список котировок">
+          <div class="qt-watch-head">
+            <b>Инструменты</b>
+            <button class="qt-tool" id="qt-add-symbol" title="Выбрать инструмент" aria-label="Выбрать инструмент"><svg class="ico"><use href="#i-plus"/></svg></button>
+          </div>
+          <div id="qt-list"></div>
+        </aside>
         <aside class="qt-pad panel" id="ta-panel" hidden>
           <div class="qt-pad-head"><h2>ИИ-анализ котировок</h2><button class="icon-btn" type="button" id="ta-hide" aria-label="Свернуть ИИ-анализ">×</button></div>
           <form id="ta-select">
             <label class="field"><span>Инструмент</span><select id="ta-symbol" required></select></label>
             <label class="field"><span>Интервал</span><select id="ta-tf" required></select></label>
-            <div class="qt-copy">Сверь тикер и интервал с графиком. Панель не синхронизируется с TradingView, цены могут отличаться.</div>
+            <div class="qt-copy">Сверь тикер и интервал. Изменения внутри полного TradingView сюда не передаются. Цены могут отличаться.</div>
             <button type="submit" class="btn btn-primary" id="ta-start">Анализировать</button>
             <label class="ta-auto"><input type="checkbox" id="ta-auto">Обновлять после закрытия свечи, пока панель открыта</label>
           </form>
@@ -159,11 +173,21 @@
           <button class="btn btn-primary" type="submit" id="qt-save">Сохранить в заметки</button>
           <div class="qt-copy" role="status" id="qt-result"></div>
         </form>
+        <div class="qt-rail">
+          <button class="qt-tool" id="qt-watch-toggle" aria-label="Список инструментов" title="Список инструментов" aria-controls="qt-watch" aria-expanded="true">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="2" width="18" height="20" rx="3"/><path d="M7 7h10M7 12h10M7 17h10"/></svg>
+          </button>
+          <button class="qt-tool" id="qt-review" aria-label="Разбор графика" title="Разбор графика" aria-expanded="false" aria-controls="qt-pad"><svg class="ico"><use href="#i-notes"/></svg></button>
+          <a class="qt-tool" href="#/new" title="Добавить сделку" aria-label="Добавить сделку"><svg class="ico"><use href="#i-plus"/></svg></a>
+          <button class="qt-tool" id="qt-find" title="Поиск по журналу (Ctrl+K)" aria-label="Поиск по журналу"><svg class="ico"><use href="#i-search"/></svg></button>
+          <button class="qt-tool" id="qt-config" title="Настроить графики и список котировок" aria-label="Настроить графики"><svg class="ico"><use href="#i-settings"/></svg></button>
+          <button class="qt-tool" id="qt-reload" title="Обновить график" aria-label="Обновить график"><svg class="ico"><use href="#i-refresh"/></svg></button>
+        </div>
       </div>
       <div class="qt-foot">
-        <a href="https://ru.tradingview.com/" target="_blank" rel="noopener nofollow noreferrer">Отслеживайте все рынки на TradingView ↗</a>
-        <span>Возможна задержка цен. Разметка сохраняется только на время сеанса.</span>
-        <button id="qt-reload">Обновить график</button>
+        <a href="https://ru.tradingview.com/" target="_blank" rel="noopener nofollow noreferrer">TradingView ↗</a>
+        <span id="qt-info">Цены могут запаздывать. Разметка хранится в трёх последних графиках до перезагрузки.</span>
+        <time id="qt-local"></time>
       </div>
     </section>
   </div>

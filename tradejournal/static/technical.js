@@ -47,7 +47,8 @@
     symbol.value = valid ? instrument : "";
     tf.value = sources.intervals[slot.dataset.period] ? slot.dataset.period : "";
     reset();
-    if (!symbol.value || !tf.value) status.textContent = "Для начального графика нет подходящего источника. Выбери тикер и интервал из списка.";
+    if (!symbol.value) status.textContent = "Для этого инструмента нет источника данных. Выбери другой тикер для анализа.";
+    else if (!tf.value) status.textContent = "Для ИИ-анализа выбери интервал от 1 минуты до 1 дня.";
   }
   $("#quotes").addEventListener("chartstart", defaults);
   $("#qt-ai").onclick = async () => {
