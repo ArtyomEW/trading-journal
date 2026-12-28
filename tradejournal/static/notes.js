@@ -589,6 +589,9 @@ PAGES.settings = async () => {
 
 // ═════════════════════════════ Командная палитра (Ctrl+K) ═════════════════════════════
 const PALETTE_PAGES = [
+  ["Бэктестинг · Backtesting · проверка стратегий", "#/backtest", "i-backtest"],
+  ["Котировки · графики и технический анализ", "#/quotes", "i-quotes"],
+  ["ИИ-прогноз", "#/forecast", "i-forecast"],
   ["Обзор", "#/dashboard", "i-dashboard"], ["Сделки", "#/trades", "i-trades"], ["Календарь", "#/calendar", "i-calendar"],
   ["Новости рынка", "#/news", "i-news"], ["Плейбук", "#/playbook", "i-playbook"], ["Заметки", "#/notes", "i-notes"],
   ["Библиотека", "#/library", "i-library"], ["Настройки", "#/settings", "i-settings"],

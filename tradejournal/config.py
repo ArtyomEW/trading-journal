@@ -24,7 +24,7 @@ PORT = int(os.environ.get("TJ_PORT", "8765"))
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 МБ на один скриншот
 BACKUPS_TO_KEEP = 30
 
-VERSION = "1.4.0"
+VERSION = "1.8.0"
 
 
 def set_data_dir(path: str | Path) -> None:

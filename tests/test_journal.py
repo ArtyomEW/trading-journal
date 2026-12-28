@@ -14,7 +14,11 @@ _TMP = tempfile.mkdtemp(prefix="tj_test_")
 os.environ["TJ_DATA_DIR"] = _TMP
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tradejournal import analytics, db, repository as repo, server  # noqa: E402
+from tradejournal import analytics, config, db, forecast, repository as repo, server  # noqa: E402
+
+# Test discovery can import config before this module sets TJ_DATA_DIR.
+# Always set the paths explicitly, regardless of module discovery order.
+config.set_data_dir(_TMP)
 
 PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -58,6 +62,47 @@ class CoreTests(unittest.TestCase):
         self.assertAlmostEqual(t["pnl"], 39.0)
         self.assertEqual(t["lessons"], "держать дольше")
         self.assertEqual(t["tags"], ["тренд", "H1"])
+
+    def test_imported_results_survive_edit_and_restart(self):
+        data = dict(symbol="AUDUSD", direction="short", opened_at="2026-05-01 09:00")
+        with self.assertRaises(repo.ValidationError):
+            repo.create_trade(self.conn, dict(data, status="closed"))
+        tid = repo.create_trade(self.conn, data)
+        with self.conn:
+            self.conn.execute("""UPDATE trades SET status='closed', imported_r=2.5,
+                imported_outcome='W', imported_session='newyork_asia' WHERE id=?""", (tid,))
+        self.assertEqual(repo.recompute_all(self.conn), 1)
+        repo.update_trade(self.conn, tid, {"notes": "Правка"})
+        self.assertEqual(repo.recompute_all(self.conn), 0)
+        t, = repo.list_trades(self.conn, repo.Filters(result="win", session="newyork_asia"))
+        self.assertIsNone(t["closed_at"])
+        self.assertIsNone(t["holding_minutes"])
+        self.assertIsNone(t["pnl"])
+        s = analytics.full_stats([t], unit="r")["summary"]
+        self.assertEqual(s["first_date"], t["opened_at"])
+        self.assertEqual(s["net_pnl"], 2.5)
+        repo.update_trade(self.conn, tid, {"entry_price": 5, "stop_loss": 6, "exit_price": 5})
+        self.assertEqual(repo.get_trade(self.conn, tid)["r_multiple"], 0)
+
+    def test_estimated_exit_keeps_original_r_until_replaced(self):
+        data = dict(symbol="AUDUSD", direction="short", opened_at="2026-05-01 09:00",
+                    entry_price=0.71734, stop_loss=0.71762)
+        tid = repo.create_trade(self.conn, data)
+        with self.conn:
+            self.conn.execute("""UPDATE trades SET status='closed', imported_r=6,
+                imported_outcome='W', exit_estimated=1, exit_price=?, r_multiple=6 WHERE id=?""",
+                (repo.estimate_exit(data, 6), tid))
+        self.assertEqual(repo.recompute_all(self.conn), 0)
+        repo.update_trade(self.conn, tid, {"stop_loss": 0.71764})
+        t = repo.get_trade(self.conn, tid)
+        self.assertEqual(t["exit_price"], 0.71554)
+        self.assertEqual(t["r_multiple"], 6)
+        self.assertIsNone(t["pnl"])
+        self.assertEqual(t["exit_estimated"], 1)
+        repo.update_trade(self.conn, tid, {"exit_price": 0.71704})
+        t = repo.get_trade(self.conn, tid)
+        self.assertEqual(t["exit_estimated"], 0)
+        self.assertEqual(t["r_multiple"], 1)
 
     def test_open_trade(self):
         t = repo.get_trade(self.conn, repo.create_trade(
@@ -315,6 +360,93 @@ class SessionTests(unittest.TestCase):
         conn.close()
 
 
+class ForecastTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = db.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        self.draft = dict(symbol="AUDUSD", direction="long", opened_at="2021-01-02T09:00")
+
+    def seed(self, n=20):
+        return [repo.create_trade(self.conn, sample(
+            symbol="AUDUSD" if i % 2 else "USDCAD", pnl=1 if i % 2 else -1,
+            opened_at=f"2020-01-{i+1:02d}T09:00", closed_at=f"2020-01-{i+1:02d}T10:00"))
+            for i in range(n)]
+
+    def test_features_use_only_information_at_entry(self):
+        clean = dict(self.draft, entry_price=100, stop_loss=99, take_profit=103)
+        noisy = dict(clean, tags=["W"], imported_outcome="W", exit_price=103,
+                     notes="выигрыш", setup="закрыл", pnl=20, rating=5, r_multiple=3,
+                     mistakes=["ранний выход"], followed_plan=1, closed_at="2021-02-02T10:00")
+        self.assertEqual(forecast.features(clean), forecast.features(noisy))
+        self.assertEqual(forecast.features(clean)["rr"], "от 3R")
+        self.assertNotIn("rr", forecast.features(dict(clean, direction="short")))
+
+    def test_fit_and_corrections(self):
+        ids = self.seed(19)
+        self.assertIsNone(forecast.forecast(self.conn, self.draft)["probabilities"])
+        repo.create_trade(self.conn, sample(opened_at="2020-01-20", closed_at="2020-01-21", pnl=0))
+        first = forecast.forecast(self.conn, self.draft)
+        p = first["probabilities"]
+        self.assertAlmostEqual(sum(p.values()), 1)
+        self.assertGreater(min(p.values()), 0)
+        self.assertGreater(p["W"], forecast.forecast(self.conn, dict(self.draft, symbol="USDCAD"))["probabilities"]["W"])
+        self.assertEqual(first["counts"], dict(W=9, L=10, D=1))
+        repo.update_trade(self.conn, ids[1], {"pnl": -1})
+        self.assertLess(forecast.forecast(self.conn, self.draft)["probabilities"]["W"], p["W"])
+        repo.delete_trade(self.conn, ids[1])
+        self.assertEqual(forecast.forecast(self.conn, self.draft)["n"], 19)
+
+    def test_cutoff_import_and_exclusions(self):
+        for day in ("01", "02"):
+            tid = repo.create_trade(self.conn, dict(self.draft, opened_at=f"2021-01-{day}T08:00"))
+            with self.conn:
+                self.conn.execute("UPDATE trades SET status='closed',imported_outcome='W' WHERE id=?", (tid,))
+        self.assertEqual(forecast.forecast(self.conn, self.draft)["counts"]["W"], 1)
+        for extra in (dict(status="open"), dict(tags="ДЕМО"), dict(quantity=None, stop_loss=None),
+                      dict(closed_at=self.draft["opened_at"]), dict(closed_at="2021-01-03T11:00")):
+            data = sample(opened_at="2021-01-01T04:00", closed_at="2021-01-01T07:00")
+            repo.create_trade(self.conn, data | extra)
+        d = forecast.forecast(self.conn, self.draft)
+        self.assertEqual((d["n"], d["unknown_close"]), (1, 1))
+        future = forecast.forecast(self.conn, dict(self.draft, opened_at="2021-02-01"), now="2021-01-02T09:00")
+        self.assertEqual(future["n"], 1)
+
+    def test_walk_forward_overlapping_trades(self):
+        self.seed()
+        # У второй сделки в момент входа не было результата первой.
+        first = repo.create_trade(self.conn, dict(self.draft, closed_at="2021-01-02T13:00", pnl=1))
+        second = repo.create_trade(self.conn, dict(self.draft, opened_at="2021-01-02T10:00",
+                                                    closed_at="2021-01-02T12:00", pnl=-1))
+        predictions = [forecast.for_trade(self.conn, repo.get_trade(self.conn, tid)) for tid in (first, second)]
+        self.assertEqual([d["n"] for d in predictions], [20, 20])
+        self.assertTrue(all(d["captured_at"] is None for d in predictions))
+        self.assertEqual(forecast.record(self.conn)["n"], 0)
+        test = forecast.forecast(self.conn, dict(self.draft, opened_at="2021-01-03T10:00"), evaluate=True)
+        self.assertEqual(test["history"]["n"], 2)
+        a, b = [d["probabilities"]["W"] for d in predictions]
+        self.assertAlmostEqual(test["history"]["model"], ((1-a)**2 + b**2) / 2)
+
+    def test_saved_prediction_immutable_and_scored_only_after_capture(self):
+        from unittest.mock import patch
+        self.seed()
+        with patch.object(repo, "_now", return_value="2021-01-02T09:00:23"):
+            tid = repo.create_trade(self.conn, self.draft)
+            repo.create_trade(self.conn, self.draft | {"tags": ["демо"]})
+        first = forecast.for_trade(self.conn, repo.get_trade(self.conn, tid))
+        self.assertEqual(first["captured_at"], "2021-01-02T09:00:23")
+        self.assertEqual(forecast.record(self.conn)["n"], 1)
+        self.assertEqual(forecast.record(self.conn)["score"]["n"], 0)
+        repo.update_trade(self.conn, tid, dict(status="closed", pnl=-1, closed_at="2021-01-02T09:00"))
+        self.assertEqual(forecast.record(self.conn)["score"]["n"], 0)
+        repo.update_trade(self.conn, tid, dict(closed_at="2021-01-02T09:15", strategy="Новая"))
+        last = forecast.for_trade(self.conn, repo.get_trade(self.conn, tid))
+        self.assertEqual(last, dict(first, actual="L"))
+        self.assertAlmostEqual(forecast.record(self.conn)["score"]["model"], first["probabilities"]["W"]**2)
+        self.assertEqual(forecast.forecast(self.conn, self.draft | {"opened_at": "2021-01-03"})["n"], 21)
+        repo.delete_trade(self.conn, tid)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM trade_forecasts").fetchone()[0], 0)
+
+
 class CliTests(unittest.TestCase):
     """Основные команды CLI отрабатывают без ошибок (ими пользуется Claude для анализа)."""
 
@@ -341,6 +473,12 @@ class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from http.server import ThreadingHTTPServer
+        cls.original_dir = config.DATA_DIR
+        cls.original_conn = server._conn
+        config.set_data_dir(Path(_TMP) / "api_data")
+        if not config.DB_PATH.is_relative_to(Path(_TMP).resolve()):
+            raise RuntimeError("API tests require an isolated database")
+        server._conn = db.connect(config.DB_PATH)
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
@@ -348,6 +486,10 @@ class ApiTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.httpd.shutdown()
+        cls.httpd.server_close()
+        server._conn.close()
+        server._conn = cls.original_conn
+        config.set_data_dir(cls.original_dir)
 
     def call(self, method, path, body=None):
         req = urllib.request.Request(self.base + path, method=method,
@@ -415,6 +557,16 @@ class ApiTests(unittest.TestCase):
             self.assertIn(b"Trading Journal", r.read())
         with urllib.request.urlopen(self.base + "/static/app.js") as r:
             self.assertIn("javascript", r.headers["Content-Type"])
+
+    def test_forecast_api(self):
+        count = self.call("GET", "/api/meta")[1]["count"]
+        st, d = self.call("POST", "/api/forecast", {"symbol": "EUR/USD", "direction": "long", "detail": True})
+        self.assertEqual(st, 200)
+        self.assertIn("history", d)
+        self.assertIn("record", d)
+        self.assertEqual(self.call("GET", "/api/meta")[1]["count"], count)
+        self.assertEqual(self.call("POST", "/api/forecast", {"symbol": ""})[0], 400)
+        self.assertEqual(self.call("GET", "/api/trades/999999/forecast")[0], 404)
 
 
 if __name__ == "__main__":

@@ -133,6 +133,24 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX idx_events_time ON econ_events (event_time);
     """,
+    # v4 — исходный результат и сессия исторических сделок без цен и времени выхода
+    """
+    ALTER TABLE trades ADD COLUMN imported_r REAL;
+    ALTER TABLE trades ADD COLUMN imported_outcome TEXT CHECK (imported_outcome IN ('W','L','D'));
+    ALTER TABLE trades ADD COLUMN imported_session TEXT;
+    """,
+    # v5 — отличаем восстановленный по R выход от фактической цены исполнения.
+    """
+    ALTER TABLE trades ADD COLUMN exit_estimated INTEGER NOT NULL DEFAULT 0 CHECK (exit_estimated IN (0,1));
+    """,
+    # v6 — неизменяемая оценка на момент регистрации открытой сделки
+    """
+    CREATE TABLE IF NOT EXISTS trade_forecasts (
+        trade_id    INTEGER PRIMARY KEY REFERENCES trades(id) ON DELETE CASCADE,
+        captured_at TEXT NOT NULL,
+        prediction  TEXT NOT NULL
+    );
+    """,
 ]
 
 

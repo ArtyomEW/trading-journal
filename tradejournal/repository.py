@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import config
-from .sessions import session_of
+from . import config, forecast
+from .sessions import SESSIONS, session_of
 
 TEXT_FIELDS = (
     "symbol", "market", "account", "strategy", "timeframe",
@@ -141,7 +141,7 @@ def effective_risk(t: dict) -> float | None:
     return None
 
 
-def normalize(data: dict) -> dict:
+def normalize(data: dict, *, original: dict | None = None) -> dict:
     """Проверить и привести входные данные к виду для записи в базу."""
     t: dict[str, Any] = {}
     for f in TEXT_FIELDS:
@@ -175,9 +175,9 @@ def normalize(data: dict) -> dict:
     t["status"] = STATUS_ALIASES[status]
 
     if t["status"] == "closed":
-        if not t["closed_at"]:
+        if not t["closed_at"] and not (original and original.get("imported_outcome")):
             raise ValidationError("Для закрытой сделки укажите время закрытия")
-        if t["closed_at"] < t["opened_at"]:
+        if t["closed_at"] and t["closed_at"] < t["opened_at"]:
             raise ValidationError("Время закрытия раньше времени открытия")
 
     rating = data.get("rating")
@@ -192,13 +192,23 @@ def normalize(data: dict) -> dict:
             raise ValidationError("Оценка — целое число от 1 до 5")
     t["followed_plan"] = parse_bool(data.get("followed_plan"))
 
+    # Для расчётного выхода первичен исходный R. Ввод другой цены отменяет оценку.
+    t["exit_estimated"] = 0
+    if (original and original.get("exit_estimated") and t["status"] == "closed"
+            and t["exit_price"] == original.get("exit_price")
+            and original.get("imported_r") is not None):
+        t["exit_price"] = estimate_exit(t, original["imported_r"])
+        t["exit_estimated"] = int(t["exit_price"] is not None)
+
     # PnL: если задан вручную — берём его, иначе считаем по ценам
     t["pnl_manual"] = 1 if t["pnl"] is not None else 0
-    if t["status"] == "closed" and t["pnl"] is None:
+    if t["status"] == "closed" and t["pnl"] is None and not t["exit_estimated"]:
         t["pnl"] = compute_pnl(t)
     if t["status"] == "open":
         t["pnl"], t["pnl_manual"] = None, 0
     t["r_multiple"] = compute_r(t)
+    if original and t["status"] == "closed" and (t["r_multiple"] is None or t["exit_estimated"]):
+        t["r_multiple"] = original.get("imported_r")
 
     t["tags"] = parse_labels(data.get("tags"))
     t["mistakes"] = parse_labels(data.get("mistakes"))
@@ -226,7 +236,7 @@ def normalize(data: dict) -> dict:
 # CRUD
 # --------------------------------------------------------------------------- #
 _COLUMNS = TEXT_FIELDS + NUMBER_FIELDS + DATE_FIELDS + (
-    "direction", "status", "rating", "followed_plan", "pnl_manual", "r_multiple",
+    "direction", "status", "rating", "followed_plan", "pnl_manual", "r_multiple", "exit_estimated",
     "rules_checked", "rules_total",
 )
 
@@ -268,7 +278,17 @@ def create_trade(conn: sqlite3.Connection, data: dict) -> int:
         )
         trade_id = int(cur.lastrowid)
         _write_labels(conn, trade_id, t)
+        forecast.capture(conn, trade_id, t, now)
     return trade_id
+
+
+def estimate_exit(t: dict, result_r: float) -> float | None:
+    """Цена по исходному R без допущений об объёме или комиссиях."""
+    entry, stop = t.get("entry_price"), t.get("stop_loss")
+    if entry is None or stop is None or entry == stop:
+        return None
+    sign = 1 if t["direction"] == "long" else -1
+    return round(entry + sign * abs(entry - stop) * result_r, 8)
 
 
 def compute_r(t: dict) -> float | None:
@@ -298,7 +318,7 @@ def recompute_all(conn: sqlite3.Connection) -> int:
         if not cur["pnl_manual"]:
             merged["pnl"] = None
         try:
-            t = normalize(merged)
+            t = normalize(merged, original=cur)
         except ValidationError:
             continue
         if (t["pnl"], t["r_multiple"]) != (cur["pnl"], cur["r_multiple"]):
@@ -317,7 +337,7 @@ def update_trade(conn: sqlite3.Connection, trade_id: int, data: dict) -> None:
     if not current["pnl_manual"]:
         merged["pnl"] = None  # авто-PnL пересчитывается заново
     merged.update({k: v for k, v in data.items() if k in EDITABLE_FIELDS})
-    t = _canonicalize(conn, normalize(merged))
+    t = _canonicalize(conn, normalize(merged, original=current))
     sets = ", ".join(f"{c} = ?" for c in _COLUMNS)
     with conn:
         conn.execute(
@@ -387,7 +407,11 @@ def _enrich(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]:
         t.update(labels[t["id"]])
         t["screenshots"] = shots[t["id"]]
         t["holding_minutes"] = holding_minutes(t)
-        t["session_key"], t["session"] = session_of(t.get("opened_at"))
+        if t.get("imported_session") in SESSIONS:
+            t["session_key"] = t["imported_session"]
+            t["session"] = SESSIONS[t["session_key"]]
+        else:
+            t["session_key"], t["session"] = session_of(t.get("opened_at"))
         t["risk"] = effective_risk(t)  # указанный риск или |вход − стоп| × объём
         t["rules_checked"] = json.loads(t["rules_checked"]) if t.get("rules_checked") else []
         t["rules_pct"] = (round(len(t["rules_checked"]) / t["rules_total"] * 100, 1)
@@ -500,12 +524,10 @@ def list_trades(conn: sqlite3.Connection, filters: Filters | None = None,
             where.append("EXISTS (SELECT 1 FROM trade_labels l WHERE l.trade_id = t.id "
                          "AND l.kind = ? AND ulower(l.label) = ulower(?))")
             args += [kind, v]
-    if f.result == "win":
-        where.append("t.pnl > 0")
-    elif f.result == "loss":
-        where.append("t.pnl < 0")
-    elif f.result == "breakeven":
-        where.append("t.pnl = 0")
+    if f.result in ("win", "loss", "breakeven"):
+        op = {"win": ">", "loss": "<", "breakeven": "="}[f.result]
+        where.append("t.status = 'closed' AND COALESCE(t.pnl, t.r_multiple, "
+                     f"CASE t.imported_outcome WHEN 'W' THEN 1 WHEN 'L' THEN -1 WHEN 'D' THEN 0 END) {op} 0")
     if f.q:
         cols = ("symbol", "strategy", "setup", "exit_reason", "emotions", "lessons", "notes")
         like = " OR ".join(f"ulower(t.{c}) LIKE ?" for c in cols)

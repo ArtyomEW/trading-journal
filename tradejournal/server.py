@@ -18,12 +18,13 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import analytics, config, db, news, notes, repository as repo, settings
+from . import analytics, backtest, config, db, forecast, news, notes, repository as repo, settings, technical
 
 _lock = threading.Lock()   # SQLite-соединение одно на процесс — пишем последовательно
 _conn = None
@@ -32,6 +33,7 @@ _httpd: ThreadingHTTPServer | None = None
 
 EXPORT_COLUMNS = (
     "no", "id", "symbol", "market", "account", "direction", "status", "opened_at", "closed_at", "session",
+    "exit_estimated",
     "entry_price", "exit_price", "quantity", "stop_loss", "take_profit", "fees", "pnl",
     "risk_amount", "r_multiple", "strategy", "timeframe", "rating", "followed_plan",
     "tags", "mistakes", "rules_checked", "rules_total", "setup", "exit_reason", "emotions", "lessons", "notes",
@@ -172,6 +174,55 @@ class Handler(BaseHTTPRequestHandler):
     def get_meta(self):
         self._json(repo.meta(conn()) | {"data_dir": str(config.DATA_DIR), "version": config.VERSION,
                                         "show_money": bool(settings.get(conn(), "show_money"))})
+
+    @route("GET", r"/api/technical", lock=False)
+    def technical_sources(self):
+        self._json(technical.sources())
+
+    def _market_request(self, handler, maximum=512000):
+        if (self.headers.get_content_type() != "application/json" or
+                self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")):
+            raise HttpError(403, "Запусти анализ из журнала.")
+        if int(self.headers.get("Content-Length") or 0) > maximum:
+            raise HttpError(413, "Слишком много свечей.")
+        try:
+            self._json(handler(self._body()))
+        except ValueError as exc:
+            raise HttpError(400, str(exc)) from None
+
+    @route("POST", r"/api/technical", lock=False)
+    def technical_analysis(self):
+        self._market_request(technical.analyze)
+
+    @route("POST", r"/api/market/cadjpy", lock=False)
+    def market_cadjpy(self):
+        self._market_request(backtest.cadjpy, 1024)
+
+    @route("POST", r"/api/backtest", lock=False)
+    def backtest_data(self):
+        self._market_request(backtest.prepare, 1500000)
+
+    @route("POST", r"/api/forecast")
+    def preview_forecast(self):
+        body = self._body()
+        # Нормализация как при записи, без полей результата и без сохранения.
+        fields = ("symbol", "direction", "strategy", "timeframe", "opened_at",
+                  "entry_price", "stop_loss", "take_profit")
+        draft = {k: body.get(k) for k in fields}
+        draft["opened_at"] = draft["opened_at"] or datetime.now().isoformat(timespec="minutes")
+        trade = repo.normalize(dict(draft, status="open"))
+        detail = body.get("detail") is True
+        data = forecast.forecast(conn(), trade, evaluate=detail)
+        if detail:
+            data["record"] = forecast.record(conn())
+        self._json(data)
+
+    @route("GET", r"/api/trades/(\d+)/forecast")
+    def trade_forecast(self, trade_id):
+        trade = repo.get_trade(conn(), int(trade_id))
+        if trade is None:
+            raise KeyError(trade_id)
+        self._json(forecast.for_trade(conn(), trade))
 
     @route("GET", r"/api/trades")
     def get_trades(self):

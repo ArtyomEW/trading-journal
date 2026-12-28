@@ -24,12 +24,17 @@ const nf2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFr
 const nfAny = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 });
 const money = (v, sign = true) => v == null ? "—" : (sign && v > 0 ? "+" : "") + nf2.format(v);
 const num = (v) => v == null ? "—" : nfAny.format(v);
+const exitPrice = (t) => t.exit_estimated
+  ? `<span title="Цена рассчитана по входу, стопу и исходному R">≈ ${num(t.exit_price)}</span>`
+  : num(t.exit_price);
 const pct = (v) => v == null ? "—" : `${nf2.format(v)}%`;
 const rr = (v) => v == null ? "—" : `${v > 0 ? "+" : ""}${nf2.format(v)}R`;
 /* Результат по умолчанию считается в R. В деньгах — только если включено в Настройках. */
 const isR = () => !(state.meta && state.meta.show_money);
 const res = (v) => (isR() ? rr(v) : money(v));          // значения статистики (сервер уже считает в нужных единицах)
 const tval = (t) => (isR() ? t.r_multiple : t.pnl);    // результат одной сделки
+const tradeResult = (t) => t.status === "open" ? "Открыта"
+  : tval(t) != null ? res(tval(t)) : esc(t.imported_outcome || "—");
 const RES_WORD = () => (isR() ? "R" : "PnL");
 const cls = (v) => v > 0 ? "pos" : v < 0 ? "neg" : "";
 const dt = (s) => s ? s.replace("T", " ") : "—";
@@ -151,11 +156,11 @@ function enhanceCombos(root) {
 // ───────────────────────────── торговые сессии ─────────────────────────────
 const SESSION_NAMES = {
   asia: "Азия (Токио / Сидней)", asia_london: "Азия + Лондон", london: "Лондон (Европа)",
-  london_newyork: "Лондон + Нью-Йорк", newyork: "Нью-Йорк (Америка)", off: "Между сессиями", weekend: "Выходные",
+  london_newyork: "Лондон + Нью-Йорк", newyork: "Нью-Йорк (Америка)", newyork_asia: "Нью-Йорк + Азия", off: "Между сессиями", weekend: "Выходные",
 };
 const SESSION_SHORT = {
   asia: "Азия", asia_london: "Азия+Лондон", london: "Лондон", london_newyork: "Лондон+NY",
-  newyork: "Нью-Йорк", off: "Между", weekend: "Выходные",
+  newyork: "Нью-Йорк", newyork_asia: "NY+Азия", off: "Между", weekend: "Выходные",
 };
 const SESSION_HOURS = { sydney: ["Australia/Sydney", 7, 16], tokyo: ["Asia/Tokyo", 9, 18], london: ["Europe/London", 8, 17], newyork: ["America/New_York", 8, 17] };
 function zoneParts(date, tz) {
@@ -291,16 +296,24 @@ async function route() {
   const hash = location.hash.replace(/^#\/?/, "") || "dashboard";
   const [page, id, sub] = hash.split("/");
   currentPasteHandler = null;
+  $("#quotes").hidden = page !== "quotes";
+  app.hidden = page === "quotes";
   const navKey = { trade: "trades", new: "trades", book: "library" }[page] || page;
   $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === navKey));
-  document.body.classList.remove("menu-open");
-  $("#sidebar")?.classList.remove("open"); $("#sidebar-backdrop")?.classList.remove("open");
+  syncSidebar();
   const slow = setTimeout(() => { app.innerHTML = `<div class="loading"><div class="spinner"></div></div>`; }, 150);
   try {
+    if (page === "quotes") {
+      clearTimeout(slow);
+      app.replaceChildren();
+      PAGES.quotes();
+      window.scrollTo(0, 0);
+      return;
+    }
     await loadMeta();
     if (page === "dashboard") await renderDashboard();
     else if (page === "trades") await renderTrades();
-    else if (page === "new") await renderForm(null);
+    else if (page === "new") await renderForm(null, takeForecastDraft());
     else if (page === "trade" && sub === "edit") await renderForm(+id);
     else if (page === "trade") await renderTrade(+id);
     else if (PAGES[page]) await PAGES[page](id);
@@ -308,6 +321,8 @@ async function route() {
     clearTimeout(slow);
   } catch (err) {
     clearTimeout(slow);
+    $("#quotes").hidden = true;
+    app.hidden = false;
     app.innerHTML = `<div class="panel empty"><div class="big">Не удалось загрузить</div>${esc(err.message)}</div>`;
   }
   window.scrollTo(0, 0);
@@ -357,7 +372,10 @@ async function loadDash() {
   const s = data.summary, g = data.groups;
   const notice = () => box.insertAdjacentHTML("afterbegin", filterNotice(s.total_records || 0));
   if (!s.trades) {
-    box.innerHTML = `<div class="panel empty"><div class="ico-big"><svg class="ico"><use href="#i-trades"/></svg></div><div class="big">Нет закрытых сделок за выбранный период</div>
+    const emptyText = s.total_records > s.open_trades
+      ? `У закрытых сделок нет числового результата в ${RES_WORD()}`
+      : "Нет закрытых сделок за выбранный период";
+    box.innerHTML = `<div class="panel empty"><div class="ico-big"><svg class="ico"><use href="#i-trades"/></svg></div><div class="big">${emptyText}</div>
       ${s.open_trades ? `Открытых сделок: ${s.open_trades}. ` : ""}<a class="btn btn-primary" href="#/new" style="margin-top:12px">+ Записать сделку</a></div>`;
     notice();
     return;
@@ -386,7 +404,7 @@ async function loadDash() {
       ${kpi("По плану", pct(s.plan_followed_pct), `дней в плюс ${s.green_days}/${s.trading_days} · ср. время ${duration(s.avg_holding_minutes)}`)}
     </div>
     ${isR() && s.closed_without_r ? `<div class="filter-notice"><svg class="ico"><use href="#i-target"/></svg>
-      <span><b>${s.closed_without_r}</b> закрытых сделок без стоп-лосса не учтены — для расчёта R нужен стоп. Укажите его в сделке.</span></div>` : ""}
+      <span>В статистику не вошли закрытые сделки без результата в R (${s.closed_without_r}).</span></div>` : ""}
     <div class="grid-main mb">
       <div class="panel"><div class="panel-head"><h2>${isR() ? "Кривая результата (сумма R)" : "Кривая капитала"}</h2>
         <span class="muted">${s.starting_balance ? `${nf2.format(s.starting_balance)} → <b class="${cls(s.net_pnl)}">${nf2.format(s.ending_balance)}</b>` : `${s.trades} сделок`}</span></div>
@@ -575,8 +593,8 @@ function drawList() {
 
   const summary = `<div class="list-summary">
     <div class="ls-item"><span>Сделок</span><b>${trades.length}</b></div>
-    <div class="ls-item"><span>Win rate</span><b>${closed.length ? pct(wins / closed.length * 100) : "—"}</b></div>
-    <div class="ls-item"><span>${isR() ? "Сумма R" : "Итого PnL"}</span><b class="${cls(total)}">${res(total)}</b></div>
+    <div class="ls-item"><span>Win rate${closed.length < trades.length ? ` (по ${closed.length} из ${trades.length})` : ""}</span><b>${closed.length ? pct(wins / closed.length * 100) : "—"}</b></div>
+    <div class="ls-item"><span>${isR() ? "Сумма R" : "Итого PnL"}</span><b class="${cls(total)}">${closed.length ? res(total) : "—"}</b></div>
     <div class="ls-item"><span>${isR() ? "Матожидание" : "Средний R"}</span><b class="${cls(avgR)}">${rr(avgR)}</b></div>
     <div class="seg" id="view-seg" style="margin-left:auto">
       <button type="button" data-v="table" class="${view === "table" ? "on" : ""}">Таблица</button>
@@ -593,7 +611,7 @@ function drawList() {
     </div>`;
   };
   const pnlCell = (t) => t.status === "open" ? `<span class="badge badge-open">открыта</span>`
-    : tval(t) == null ? `<span class="faint" title="${isR() ? "Нет стоп-лосса — R не посчитать" : ""}">—</span>`
+    : tval(t) == null ? `<span class="faint" title="Нет числового результата в ${RES_WORD()}">${tradeResult(t)}</span>`
     : `<span class="pnl-pill ${cls(tval(t)) || "zero"}">${res(tval(t))}</span>`;
 
   const th = (k, label, num = false) => `<th class="sortable ${num ? "num" : ""} ${k === key ? "sorted" : ""}" data-sort="${k}">${label}<span class="sort-ar">${k === key ? (dir > 0 ? "↑" : "↓") : ""}</span></th>`;
@@ -608,7 +626,7 @@ function drawList() {
         <td><div class="sym">${avatar(t.symbol)}<div><b>${esc(t.symbol)}</b><div class="d2">${esc(t.strategy || "без стратегии")}</div></div></div></td>
         <td>${dirPill(t.direction)}</td>
         <td>${sessionBadge(t.session_key)}</td>
-        <td class="num"><div>${num(t.entry_price)}</div><div class="d2">→ ${num(t.exit_price)}</div></td>
+        <td class="num"><div>${num(t.entry_price)}</div><div class="d2">→ ${exitPrice(t)}</div></td>
         <td class="num">${isR() ? num(t.stop_loss) : num(t.quantity)}</td>
         <td class="num">${pnlCell(t)}</td>
         ${isR() ? "" : `<td class="num ${cls(t.r_multiple)}"><b>${rr(t.r_multiple)}</b></td>`}
@@ -624,7 +642,7 @@ function drawList() {
         <span class="tc-no">${tradeNo(t)}</span>${t.screenshots.length > 1 ? `<span class="tc-cnt"><svg class="ico"><use href="#i-image"/></svg>${t.screenshots.length}</span>` : ""}</div>
       <div class="tc-body">
         <div class="tc-top"><div class="sym">${avatar(t.symbol)}<div><b>${esc(t.symbol)}</b><div class="d2">${shortDate(t.closed_at || t.opened_at)} · ${(t.closed_at || t.opened_at || "").slice(11, 16)}</div></div></div>${dirPill(t.direction)}</div>
-        <div class="tc-res"><div class="tc-pnl ${cls(tval(t))}">${t.status === "open" ? "Открыта" : tval(t) == null ? "—" : res(tval(t))}</div>
+        <div class="tc-res"><div class="tc-pnl ${cls(tval(t))}">${tradeResult(t)}</div>
           ${isR() ? `<div class="tc-r muted">${t.take_profit != null && t.stop_loss != null && t.entry_price !== t.stop_loss ? `план 1:${nf2.format(Math.abs(t.take_profit - t.entry_price) / Math.abs(t.entry_price - t.stop_loss))}` : ""}</div>`
             : `<div class="tc-r ${cls(t.r_multiple)}">${rr(t.r_multiple)}</div>`}</div>
         <div class="tc-meta">${esc(t.strategy || "без стратегии")} ${sessionBadge(t.session_key)} ${ratingPill(t.rating)}</div>
@@ -683,12 +701,12 @@ async function renderTrade(id) {
     <div class="page-head">
       <div><a class="muted" href="#/trades">← Сделки</a>
         <h1 style="margin-top:4px;display:flex;align-items:center;gap:12px">${avatar(t.symbol, true)} <span>Сделка ${tradeNo(t)} · ${esc(t.symbol)}</span> ${dirPill(t.direction)} ${t.status === "open" ? `<span class="badge badge-open">ОТКРЫТА</span>` : ""}</h1></div>
-      <div class="actions"><a class="btn" href="#/trade/${t.id}/edit">Редактировать</a><button class="btn btn-danger" id="del">Удалить</button></div>
+      <div class="actions"><button class="btn" id="trade-chart" title="Открыть текущий график инструмента"><svg class="ico"><use href="#i-quotes"/></svg>График</button><a class="btn" href="#/trade/${t.id}/edit">Редактировать</a><button class="btn btn-danger" id="del">Удалить</button></div>
     </div>
     <div class="stack">
       <div class="panel">
         <div style="display:flex;gap:32px;align-items:center;flex-wrap:wrap;margin-bottom:18px">
-          <div><div class="muted">Результат</div><div class="result-big ${cls(tval(t))}">${t.status === "open" ? "открыта" : res(tval(t))}</div></div>
+          <div><div class="muted">Результат</div><div class="result-big ${cls(tval(t))}">${tradeResult(t)}</div></div>
           ${isR() ? (t.take_profit != null && t.stop_loss != null && t.entry_price !== t.stop_loss
               ? `<div><div class="muted">План R:R</div><div class="result-big">1:${nf2.format(Math.abs(t.take_profit - t.entry_price) / Math.abs(t.entry_price - t.stop_loss))}</div></div>` : "")
             : `<div><div class="muted">R</div><div class="result-big ${cls(t.r_multiple)}">${rr(t.r_multiple)}</div></div>`}
@@ -696,7 +714,7 @@ async function renderTrade(id) {
         </div>
         <div class="detail-grid">
           ${item("Открыта", esc(dt(t.opened_at)))}${item("Сессия входа", t.session ? esc(t.session) : "—")}${item("Закрыта", esc(dt(t.closed_at)))}${item("В сделке", duration(t.holding_minutes))}
-          ${item("Вход", num(t.entry_price))}${item("Выход", num(t.exit_price))}${isR() ? "" : item("Объём", num(t.quantity))}
+          ${item("Вход", num(t.entry_price))}${item(t.exit_estimated ? "Выход по R" : "Выход", exitPrice(t))}${isR() ? "" : item("Объём", num(t.quantity))}
           ${item("Стоп-лосс", num(t.stop_loss))}${item("Тейк-профит", num(t.take_profit))}${isR() ? "" : item("Комиссии", num(t.fees))}
           ${isR() ? item("Стоп в пунктах цены", t.entry_price != null && t.stop_loss != null ? num(+Math.abs(t.entry_price - t.stop_loss).toFixed(8)) : "—") : item("Риск", t.risk == null ? "—" : nf2.format(t.risk) + (t.risk_amount ? "" : " <span class='muted'>(по стопу)</span>"))}${item("Стратегия", esc(t.strategy || "—"))}${item("Таймфрейм", esc(t.timeframe || "—"))}
           ${item("Рынок", esc(t.market || "—"))}${item("Счёт", esc(t.account || "—"))}${item("По плану", plan)}
@@ -704,6 +722,7 @@ async function renderTrade(id) {
         </div>
         ${(t.tags.length || t.mistakes.length) ? `<div style="margin-top:16px">${chips(t.tags)}${chips(t.mistakes, "chip-mistake")}</div>` : ""}
       </div>
+      <div id="trade-forecast" hidden></div>
       <div class="grid grid-2">
         ${note("Почему открыл сделку", t.setup)}${note("Причина выхода", t.exit_reason)}
         ${note("Эмоции и состояние", t.emotions)}${note("Уроки / выводы", t.lessons)}
@@ -720,6 +739,8 @@ async function renderTrade(id) {
       </div>
     </div>`;
   bindLightbox(app);
+  showTradeForecast($("#trade-forecast"), t.id);
+  $("#trade-chart").onclick = () => openTradeChart(t.symbol, t.timeframe);
   api("GET", `/api/news/events?around=${encodeURIComponent(t.opened_at)}&minutes=120&min_impact=Medium`).then(({ events }) => {
     if (!events.length || !$("#trade-news")) return;
     $("#trade-news").innerHTML = `<div class="panel"><p class="note-title">Экономические события ±2 ч от входа</p>
@@ -770,9 +791,10 @@ function setupDropzone(zone, input, onFiles) {
 }
 
 // ───────────────────────────── form ─────────────────────────────
-async function renderForm(id) {
+async function renderForm(id, draft = {}) {
   const t = id ? await api("GET", `/api/trades/${id}`) : {
     direction: "long", status: "closed", opened_at: "", closed_at: nowLocal(), fees: "", tags: [], mistakes: [], screenshots: [],
+    ...draft,
   };
   if (id && !t.pnl_manual) t.pnl = null; // авто-PnL не подставляем в поле «вручную», иначе он «замёрзнет»
   const m = state.meta;
@@ -805,7 +827,7 @@ async function renderForm(id) {
         ${field("closed_at", "Закрыта", 'type="datetime-local"')}
       </div></div>
       <div class="panel"><h2>Цены и риск</h2><div class="fields">
-        ${nfield("entry_price", "Цена входа")}${nfield("exit_price", "Цена выхода")}
+        ${nfield("entry_price", "Цена входа")}${nfield("exit_price", t.exit_estimated ? "Цена выхода (расчёт по R)" : "Цена выхода")}
         ${nfield("stop_loss", 'Стоп-лосс <span class="req">*</span>')}${nfield("take_profit", "Тейк-профит")}
         <div class="money-fields fields field wide" ${isR() ? "hidden" : ""}>
           ${nfield("quantity", "Объём (кол-во)")}${nfield("fees", "Комиссии", "0")}
@@ -814,6 +836,7 @@ async function renderForm(id) {
           <span class="hint">${isR() ? "Результат считается в R: (выход − вход) ÷ (вход − стоп). +2R — прибыль в 2 раза больше риска, −1R — сработал стоп. Объём не нужен."
             : "PnL считается как (выход − вход) × объём − комиссии. Для фьючерсов/форекса с множителем контракта введите PnL вручную."}</span></div>
       </div></div>
+      <div id="form-forecast" class="full" aria-live="polite" hidden></div>
       <div class="panel full"><h2>Стратегия и анализ</h2><div class="fields">
         ${field("strategy", "Стратегия", 'list="dl-strategies" placeholder="Пробой уровня"')}
         <div class="field wide" id="checklist" hidden></div>
@@ -856,12 +879,15 @@ async function renderForm(id) {
         ${keep.has(r) || prevChecked.has(r) ? "checked" : ""}><span>${esc(r)}</span></label>`).join("")}</div>` : "";
   }
   const segVal = {};
+  const refreshForecast = id ? () => {} : bindForecast(form, () => segVal.direction);
+  if (id) showTradeForecast($("#form-forecast"), id);
   $$(".seg", form).forEach((s) => {
     segVal[s.dataset.name] = $(".on", s)?.dataset.v ?? "";
     s.onclick = (e) => {
       const b = e.target.closest("button"); if (!b) return;
       $$("button", s).forEach((x) => x.classList.toggle("on", x === b));
       segVal[s.dataset.name] = b.dataset.v; updateCalc();
+      refreshForecast();
     };
   });
   let rating = t.rating || null;
@@ -870,11 +896,12 @@ async function renderForm(id) {
     rating = rating === +b.dataset.n ? null : +b.dataset.n;
     $$("#rating button").forEach((x) => x.classList.toggle("on", +x.dataset.n <= (rating || 0)));
   };
-  form.symbol.focus();
+  if (!t.symbol) form.symbol.focus();
+  refreshForecast();
 
   const parse = (s) => { const x = String(s ?? "").replace(/\s/g, "").replace(",", "."); return x === "" || isNaN(+x) ? null : +x; };
   const drawSession = () => {
-    const k = sessionOf(form.opened_at.value);
+    const k = t.imported_session || sessionOf(form.opened_at.value);
     $("#session-hint").innerHTML = k ? `Сессия: <b>${SESSION_NAMES[k]}</b>` : "Сессия определится по времени входа";
   };
   form.opened_at.addEventListener("input", drawSession);
@@ -888,6 +915,11 @@ async function renderForm(id) {
     const risk = g("risk_amount") || (e != null && sl != null && q ? Math.abs(e - sl) * q : null);
     let r = pnl != null && risk ? pnl / risk : null;
     if (r == null && e != null && x != null && sl != null && e !== sl) r = (x - e) * sign / Math.abs(e - sl);
+    if (t.exit_estimated && x === t.exit_price) {
+      r = t.imported_r;
+      if (!manual) pnl = null;
+    }
+    if (r == null) r = t.imported_r ?? null;
     const tp = g("take_profit");
     const plannedRR = e != null && sl != null && tp != null && e !== sl ? Math.abs(tp - e) / Math.abs(e - sl) : null;
     $("#calc").innerHTML = isR() ? `
@@ -979,6 +1011,18 @@ document.addEventListener("keydown", (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.querySelector("dialog[open]");
   if (!typing && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "n" || e.key === "т")) { e.preventDefault(); location.hash = "#/new"; }
 });
+const compactNav = window.matchMedia("(max-width: 980px)");
+function syncSidebar(openDrawer = false) {
+  const drawer = compactNav.matches && openDrawer;
+  const visible = compactNav.matches ? drawer : !document.documentElement.classList.contains("nav-collapsed");
+  const sidebar = $("#sidebar"), button = $("#menu-btn");
+  sidebar.classList.toggle("open", drawer);
+  $("#sidebar-backdrop").classList.toggle("open", drawer);
+  sidebar.inert = !visible;
+  button.title = visible ? "Скрыть меню" : "Показать меню";
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-expanded", String(visible));
+}
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   localStorage.setItem("tj.theme", t);
@@ -991,8 +1035,27 @@ window.addEventListener("DOMContentLoaded", () => {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (location.hash.startsWith("#/dashboard") || location.hash === "") route();
   };
-  const toggleMenu = (open) => { $("#sidebar").classList.toggle("open", open); $("#sidebar-backdrop").classList.toggle("open", open); };
-  $("#menu-btn").onclick = () => toggleMenu(true);
-  $("#sidebar-backdrop").onclick = () => toggleMenu(false);
+  $("#menu-btn").onclick = () => {
+    if (compactNav.matches) {
+      syncSidebar(true);
+      $("#menu-close").focus();
+    } else {
+      const collapsed = document.documentElement.classList.toggle("nav-collapsed");
+      syncSidebar();
+      localStorage.setItem("tj.nav.collapsed", collapsed ? "1" : "0");
+    }
+  };
+  const closeDrawer = () => {
+    syncSidebar();
+    $("#menu-btn").focus({preventScroll:true});
+  };
+  $("#menu-close").onclick = $("#sidebar-backdrop").onclick = closeDrawer;
+  $("#sidebar").addEventListener("click", e => {
+    if (compactNav.matches && e.target.closest("a")) closeDrawer();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("#sidebar.open") && !document.querySelector("dialog[open]")) closeDrawer();
+  });
+  compactNav.addEventListener("change", () => syncSidebar());
   route();
 });

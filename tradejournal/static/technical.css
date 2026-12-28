@@ -1,0 +1,38 @@
+#qt-ai { color: var(--accent); }
+#ta-panel { width: clamp(328px, 30%, 414px); padding: 14px 16px; gap: 10px; }
+#ta-hide { font-size: 20px; width: 28px; height: 28px; }
+#ta-select { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
+#ta-select :is(.qt-copy, button, .ta-auto) { grid-column: 1 / -1; }
+#ta-select select { padding: 7px; font-size: 13px; }
+.ta-auto { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.ta-auto input { width: 14px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+#ta-result:not(:empty) { border-top: 1px solid var(--border-2); padding: 12px 0 4px; display: grid; gap: 8px; font-variant-numeric: tabular-nums; }
+#ta-status:empty { display: none; }
+.ta-price, .ta-legend, .ta-stats > div, .ta-bottom { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ta-price { font-size: 15px; }
+.ta-price b { font-size: 18px; }
+.ta-chart { width: 100%; background: var(--bg); border-radius: 8px; padding: 5px; }
+.ta-legend span:nth-child(1) { color: var(--info); }
+.ta-legend span:nth-child(2) { color: var(--warn); }
+.ta-warn { padding: 8px 10px; border-left: 2px solid var(--warn); border-radius: 5px; font-size: 12px; background: var(--warn-soft); }
+#ta-result h3 { margin: 5px 0 0; font-size: 14px; }
+.ta-reading { font-size: 13px; }
+.ta-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; }
+.ta-stats > div { align-items: flex-start; flex-direction: column; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); gap: 0; padding-bottom: 4px; }
+.ta-stats b { color: var(--text); font-size: 13px; }
+.ta-chances { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel-2); padding: 10px 0; border-radius: 8px; text-align: center; font-size: 12px; }
+.ta-chances b { display: block; font-size: 17px; }
+.ta-method { color: var(--muted); font-size: 12px; }
+.ta-method summary { cursor: pointer; color: var(--text); padding-block: 4px; }
+.ta-row { border-top: 1px solid var(--border); padding-block: 7px; }
+.ta-bottom { flex-wrap: wrap; }
+.ta-bottom > * { flex: 1; }
+@media (max-width: 800px) {
+  #ta-panel { width: min(390px, 100%); }
+}
+@media (max-width: 475px) {
+  #quotes .qt-top .actions { width: 100%; }
+  #quotes .qt-top .btn { padding-inline: 6px; font-size: 12px; }
+  #quotes .qt-top .btn .ico { display: none; }
+  #quotes .qt-top .icon-btn { width: 30px; }
+}

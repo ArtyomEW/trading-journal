@@ -60,7 +60,10 @@ def as_r(trades: list[dict]) -> list[dict]:
 
 
 def closed_only(trades: list[dict]) -> list[dict]:
-    return [t for t in trades if t["status"] == "closed" and t.get("pnl") is not None]
+    # При импорте бывает известна только дата сделки. Подставляем её лишь для
+    # календаря и сортировки, не приписывая сделке нулевую длительность.
+    return [t if t.get("closed_at") else dict(t, closed_at=t["opened_at"])
+            for t in trades if t["status"] == "closed" and t.get("pnl") is not None]
 
 
 def summarize(trades: list[dict], starting_balance: float | None = None) -> dict:

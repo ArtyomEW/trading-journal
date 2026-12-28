@@ -100,7 +100,7 @@ def summary_rows(s: dict, unit: str = "money") -> list[list]:
     if "avg_holding_minutes" in s:
         rows.append(["Среднее время в сделке", duration(s["avg_holding_minutes"])])
     if unit == "r" and s.get("closed_without_r"):
-        rows.append(["Не учтены (нет стоп-лосса)", s["closed_without_r"]])
+        rows.append(["Не учтены (нет результата в R)", s["closed_without_r"]])
     for k, label in (("best_trade", "Лучшая сделка"), ("worst_trade", "Худшая сделка")):
         b = s.get(k)
         if b:

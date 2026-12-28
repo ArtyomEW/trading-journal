@@ -5,12 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Trading Journal</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310b981'/%3E%3Cpath d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <script>document.documentElement.dataset.theme = localStorage.getItem("tj.theme") || "dark";</script>
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("tj.theme") || "dark";
+    document.documentElement.classList.toggle("nav-collapsed", localStorage.getItem("tj.nav.collapsed") === "1");
+  </script>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/forecast.css">
+  <link rel="stylesheet" href="/static/quotes.css">
+  <link rel="stylesheet" href="/static/technical.css">
+  <link rel="stylesheet" href="/static/backtest.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
+    <symbol id="i-backtest" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.5 7.3M3 5v6h6"/><path d="m10 8 6 4-6 4z"/></symbol>
+    <symbol id="i-quotes" viewBox="0 0 24 24"><path d="M5 3v4m0 8v4M12 5V2m0 9v6m7-8V6m0 12v4"/><rect x="3" y="7" width="4" height="8" rx="1"/><rect x="10" y="5" width="4" height="6" rx="1"/><rect x="17" y="9" width="4" height="9" rx="1"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5"/></symbol>
+    <symbol id="i-forecast" viewBox="0 0 24 24"><path d="M3 19V5m0 14h18M6 14l4-5 4 3 2-3"/><path d="M18 2v6m-3-3h6"/></symbol>
     <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
     <symbol id="i-trades" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
@@ -24,7 +37,7 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="M9 4v16"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.8V4h6v6.8l3 3.2v2H6v-2Z"/></symbol>
@@ -41,6 +54,7 @@
 
 <div class="shell">
   <aside class="sidebar" id="sidebar">
+    <button class="icon-btn" id="menu-close" aria-label="Закрыть меню">×</button>
     <a class="brand" href="#/dashboard">
       <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M6 22l6-7 5 4 9-10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <div><div class="brand-name">Trading Journal</div><div class="brand-sub">дневник трейдера</div></div>
@@ -49,8 +63,11 @@
       <div class="nav-label">Торговля</div>
       <a href="#/dashboard" data-nav="dashboard"><svg class="ico"><use href="#i-dashboard"/></svg>Обзор</a>
       <a href="#/trades" data-nav="trades"><svg class="ico"><use href="#i-trades"/></svg>Сделки</a>
+      <a href="#/forecast" data-nav="forecast"><svg class="ico"><use href="#i-forecast"/></svg>ИИ-прогноз</a>
       <a href="#/calendar" data-nav="calendar"><svg class="ico"><use href="#i-calendar"/></svg>Календарь</a>
       <div class="nav-label">Рынок</div>
+      <a href="#/quotes" data-nav="quotes"><svg class="ico"><use href="#i-quotes"/></svg>Котировки</a>
+      <a href="#/backtest" data-nav="backtest"><svg class="ico"><use href="#i-backtest"/></svg>Бэктестинг</a>
       <a href="#/news" data-nav="news"><svg class="ico"><use href="#i-news"/></svg>Новости<span class="nav-badge" id="news-badge" hidden></span></a>
       <div class="nav-label">Развитие</div>
       <a href="#/playbook" data-nav="playbook"><svg class="ico"><use href="#i-playbook"/></svg>Плейбук</a>
@@ -69,7 +86,9 @@
 
   <div class="main">
     <header class="topbar">
-      <button class="icon-btn menu-btn" id="menu-btn" title="Меню"><svg class="ico"><use href="#i-menu"/></svg></button>
+      <button class="icon-btn menu-btn" id="menu-btn" title="Меню" aria-controls="sidebar" aria-expanded="false">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-menu"/><path d="m14 9 3 3-3 3"/></svg>
+      </button>
       <button class="search-trigger" id="search-trigger">
         <svg class="ico"><use href="#i-search"/></svg><span>Поиск сделок, заметок, разделов…</span><kbd>Ctrl K</kbd>
       </button>
@@ -79,13 +98,88 @@
       </div>
     </header>
     <main id="app" class="container"></main>
+    <!-- Виджеты остаются на месте при переходе в заметки и обратно. -->
+    <section id="quotes" aria-label="Котировки" hidden>
+      <div class="qt-top">
+        <h1>Котировки</h1>
+        <div class="actions">
+          <a class="btn btn-sm" href="#/backtest" title="Бэктестинг на исторических свечах"><svg class="ico"><use href="#i-backtest"/></svg>Бэктест</a>
+          <button class="btn btn-sm" id="qt-ai" aria-expanded="false" aria-controls="ta-panel"><svg class="ico"><use href="#i-forecast"/></svg>ИИ-анализ</button>
+          <button class="btn btn-sm" id="qt-split" aria-pressed="false" title="Графики независимы. Тикер и интервал можно менять в каждом окне отдельно."><svg class="ico"><use href="#i-split"/></svg>Два графика</button>
+          <button class="btn btn-sm" id="qt-review" aria-expanded="false" aria-controls="qt-pad"><svg class="ico"><use href="#i-notes"/></svg>Разбор</button>
+          <button class="icon-btn" id="qt-config" title="Список котировок и настройки запуска" aria-label="Настроить графики"><svg class="ico"><use href="#i-settings"/></svg></button>
+          <button class="icon-btn" id="qt-full" title="На весь экран" aria-label="На весь экран"><svg class="ico"><use href="#i-expand"/></svg></button>
+        </div>
+      </div>
+      <div class="qt-clock" aria-label="Таймеры свечей" role="group">
+        <div class="qt-clock-head">
+          <button type="button" id="qt-clock-toggle" aria-controls="qt-times" aria-expanded="true">
+            <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            До закрытия
+            <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <select id="qt-session" aria-label="Расписание для таймеров свечей">
+            <option value="fx">Форекс · NY</option>
+            <option value="metal">XAU / XAG · NY</option>
+            <option value="us30">US30 · NY</option>
+            <option value="utc">24/7 · UTC</option>
+          </select>
+        </div>
+        <div id="qt-times">
+          <div id="qt-timers" role="timer" aria-label="До закрытия свечей"></div>
+          <div id="qt-break" hidden></div>
+        </div>
+      </div>
+      <div id="qt-offline" role="status" hidden>Нет подключения к интернету. Котировки могут устареть. После подключения обнови график.</div>
+      <div class="qt-work">
+        <div class="qt-charts">
+          <div class="qt-slot" id="qt-main"></div>
+          <div class="qt-slot" id="qt-second" hidden></div>
+        </div>
+        <aside class="qt-pad panel" id="ta-panel" hidden>
+          <div class="qt-pad-head"><h2>ИИ-анализ котировок</h2><button class="icon-btn" type="button" id="ta-hide" aria-label="Свернуть ИИ-анализ">×</button></div>
+          <form id="ta-select">
+            <label class="field"><span>Инструмент</span><select id="ta-symbol" required></select></label>
+            <label class="field"><span>Интервал</span><select id="ta-tf" required></select></label>
+            <div class="qt-copy">Сверь тикер и интервал с графиком. Панель не синхронизируется с TradingView, цены могут отличаться.</div>
+            <button type="submit" class="btn btn-primary" id="ta-start">Анализировать</button>
+            <label class="ta-auto"><input type="checkbox" id="ta-auto">Обновлять после закрытия свечи, пока панель открыта</label>
+          </form>
+          <div id="ta-status" class="qt-copy" role="status"></div>
+          <div id="ta-result"></div>
+        </aside>
+        <form class="qt-pad panel" id="qt-pad" hidden>
+          <div class="qt-pad-head"><h2>Разбор графика</h2><button class="icon-btn" type="button" id="qt-hide" aria-label="Свернуть разбор">×</button></div>
+          <label class="field"><span>Название</span><input id="qt-title" maxlength="300" placeholder="Например, AUDUSD · M15"></label>
+          <label class="field qt-body"><span>Идея и уровни</span><textarea id="qt-text" rows="6" placeholder="Где поддержка и сопротивление?&#10;Что подтвердит вход?&#10;Что отменит сценарий?"></textarea></label>
+          <div id="qt-images"></div>
+          <input type="file" id="qt-file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <button class="btn btn-sm" type="button" id="qt-add">+ Добавить скриншот</button>
+          <div class="qt-copy">Сделай снимок через Win + Shift + S и вставь сюда через Ctrl + V. Разметка графика сама в заметку не попадёт.</div>
+          <button class="btn btn-primary" type="submit" id="qt-save">Сохранить в заметки</button>
+          <div class="qt-copy" role="status" id="qt-result"></div>
+        </form>
+      </div>
+      <div class="qt-foot">
+        <a href="https://ru.tradingview.com/" target="_blank" rel="noopener nofollow noreferrer">Отслеживайте все рынки на TradingView ↗</a>
+        <span>Возможна задержка цен. Разметка сохраняется только на время сеанса.</span>
+        <button id="qt-reload">Обновить график</button>
+      </div>
+    </section>
   </div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="lightbox" class="lightbox" hidden><img alt=""><div class="lightbox-caption"></div></div>
 <script src="/static/app.js"></script>
+<script src="/static/forecast.js"></script>
 <script src="/static/pages.js"></script>
 <script src="/static/notes.js"></script>
+<script src="/static/market-data.js"></script>
+<script src="/static/candle-clock.js"></script>
+<script src="/static/quotes.js"></script>
+<script src="/static/technical.js"></script>
+<script src="/static/simulator.js"></script>
+<script src="/static/backtest.js"></script>
 </body>
 </html>
